@@ -1,65 +1,117 @@
 # svg2stl
 
-This repository provides a script which takes as input an SVG such as this one:
+`svg2stl` converts closed SVG paths into cutouts in a rectangular STL plate.
+The result is intended for stencil making and other simple 3D-printing jobs
+where a 2D design needs a physical thickness.
 
-![example.svg](tests/example.svg)
-
-It outputs an [STL file](https://www.wikiwand.com/en/STL_(file_format)) like this:
-
-![example.png](tests/example.png)
-
-You can also see an interactive version [here](tests/example.stl).
-
-The resulting solid is a cuboid with holes in it. It essentially adds a third dimension to the SVG file. The purpose of the output STL is to be fed into a 3D printer. The end goal is to make a physical [stencil](https://www.wikiwand.com/en/Stencil) for artistic purposes.
+![Two simple SVG cutouts: a circle and a triangle](examples/simple_shapes.svg)
 
 ## Installation
 
+Clone the repository and install it in a virtual environment:
+
 ```sh
-git clone https://github.com/MaxHalford/svg2stl
+git clone https://github.com/avipars/svg2stl.git
 cd svg2stl
-pip install -r requirements.txt
+python -m venv .venv
+python -m pip install -e .
 ```
 
-## Usage
+On Windows, use `.venv\Scripts\python` in place of `python` after creating the
+environment. On macOS and Linux, activate it with `source .venv/bin/activate`.
 
-You can generate an STL with the same name as the input file like this:
+## Command line
+
+Convert the included generic example into a 2 mm thick plate:
 
 ```sh
-python svg2stl.py example.svg --thickness 4
+svg2stl examples/simple_shapes.svg --thickness 2 --output simple_shapes.stl
 ```
 
-The thickness is the distance between the solid's bottom and top.
-
-An SVG is a sequence of geometric lines. When these lines are not straight, then points are interpolated along their trajectory. You can choose how many points to interpolate as so:
+Curved SVG segments are approximated with straight edges. Increase
+`--definition` for smoother curves at the cost of more triangles:
 
 ```sh
-python svg2stl.py example.svg --definition 12
+svg2stl examples/simple_shapes.svg --definition 16
 ```
 
-In addition to saving the result, you can show what the rendered solid looks like in a GUI:
+Useful options:
+
+- `--thickness`: extrusion height in the SVG coordinate unit
+- `--definition`: samples used for each curved SVG segment
+- `--padding`: plate margin as a fraction of the artwork size
+- `--mesh-size`: explicit Gmsh element size override
+- `--skip`: ignore a known number of unwanted leading contours
+- `--show`: open the Gmsh graphical preview
+- `--no-validate`: write without running the post-export mesh checks
+
+By default, the output is written beside the SVG with the same base name. Use
+`--output` to choose another location.
+
+## Python API
+
+```python
+from svg2stl import analyze_stl, convert_svg_to_stl
+
+output = convert_svg_to_stl(
+    "examples/simple_shapes.svg",
+    output_path="simple_shapes.stl",
+    thickness=2.0,
+    definition=12,
+)
+
+report = analyze_stl(output)
+print(report)
+assert report.printable
+```
+
+`convert_svg_to_stl` validates its output by default. Validation checks that the
+mesh is watertight, consistently wound, manifold, free of degenerate or
+duplicate triangles, and represents a positive-volume solid.
+
+## Why face orientation matters
+
+An STL can be watertight while still containing inconsistently oriented faces.
+Every edge may belong to two triangles, but if neighbouring triangles traverse
+their shared edge in the same direction, a slicer cannot reliably distinguish
+inside from outside.
+
+The converter therefore creates a true OpenCASCADE volume and calls Gmsh's
+`setOutwardOrientation` for that volume after meshing. This explicitly points
+the bottom, top, outside wall, and cutout walls away from the solid before the
+STL is written. Post-export validation prevents this subtle defect from being
+silently reintroduced.
+
+## How conversion works
+
+1. `svg.path` parses every SVG `<path>` element.
+2. Lines use exact endpoints; arcs and Bezier curves are sampled into polygons.
+3. A padded rectangle is built around all closed contours.
+4. The contours become holes in an OpenCASCADE plane surface.
+5. Gmsh extrudes the surface into a closed volume and triangulates it.
+6. Boundary faces are oriented outward using the owning volume.
+7. Trimesh checks the written STL for printing-related defects.
+
+## SVG limitations
+
+- Only closed `<path>` contours are converted.
+- Every closed contour is treated as a cutout in the surrounding plate.
+- SVG transforms and primitives such as `<rect>`, `<circle>`, and `<text>` are
+  not applied. Convert them to paths in an SVG editor first.
+- Fill rules, nested islands, and self-intersecting paths are not interpreted.
+- The SVG coordinate unit becomes the STL model unit; most slicers interpret it
+  as millimetres.
+
+## Development and tests
+
+Install the package with its test dependency and run pytest:
 
 ```sh
-python svg2stl.py example.svg --thickness 4 --show
+python -m pip install -e ".[test]"
+python -m pytest
 ```
 
-Some SVGs have bogus instructions at the beginning of their path definition. For instance, the first shape of [example_bogus.svg](tests/example_bogus.svg) is bogus and cause the rendering to fail. Skipping it does the trick:
-
-```sh
-python svg2stl.py example_bogus.svg --skip 1
-```
-
-## How it works
-
-- The SVG file is parsed into a sequence of steps thanks to [`svg.path`](https://github.com/regebro/svg.path).
-- Each step is turned into 2D geometric coordinates by sampling from each step's parametric equation with [`numpy`](https://numpy.org/).
-- Each coordinate is duplicated so that there are top and bottom coordinates.
-- The coordinates are stitched together to define panes: a floor, a ceiling, and many walls.
-- [`pygmsh`](https://github.com/nschloe/pygmsh) does the heavy lifting. It generates a mesh of triangles from the panes through [constrained Delaunay triangulation](https://www.wikiwand.com/en/Constrained_Delaunay_triangulation).
-
-## Motivation
-
-There are some websites out there that already do this. Like [this](https://svg2stl.com/), [this](https://activmap.github.io/svg-to-stl/), and [this](https://github.com/rcalme/svg-to-stl). But they're websites, and sometimes it's nice to be able to do this from the command line. Especially if you want to process many SVGs.
-
-## License
-
-The MIT License (MIT). Please see the [license file](LICENSE) for more information.
+The tests use `examples/simple_shapes.svg` and verify the generated STL's
+watertightness, winding, positive volume, edge manifoldness, triangle quality,
+and thickness. A negative regression test reverses one box triangle to prove
+that a watertight but inconsistently wound mesh is rejected.

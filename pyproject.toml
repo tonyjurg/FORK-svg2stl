@@ -1,30 +1,43 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "svg2stl"
 version = "0.0.4"
 authors = [
-  { name="aviinfinity"},
+  { name = "aviinfinity" },
 ]
-description = "A package to help you convert a SVG file to a 3D STL file"
+description = "Convert closed SVG paths into printable STL stencil plates"
 readme = "README.md"
 requires-python = ">=3.9"
 classifiers = [
-    "Programming Language :: Python :: 3",
-    "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
 ]
 dependencies = [
-    "numpy",
-    "gmsh",
-    "svg.path"
+  "gmsh>=4.13,<5",
+  "numpy>=1.26,<3",
+  "svg.path>=6.3,<8",
+  "trimesh>=4,<5",
 ]
-keywords = ["stl", "svg", "svg2stl", "3d"]
+keywords = ["stl", "svg", "svg2stl", "3d-printing"]
+
+[project.optional-dependencies]
+test = [
+  "pytest>=8,<10",
+]
 
 [project.scripts]
-svg2stl = "svg2stl.cli:main"
+svg2stl = "svg2stl:main"
 
 [project.urls]
 Homepage = "https://github.com/avipars/svg2stl"
 Issues = "https://github.com/avipars/svg2stl/issues"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+py-modules = ["svg2stl"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
